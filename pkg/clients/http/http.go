@@ -47,9 +47,18 @@ type Client struct {
 	names proto.Names
 }
 
-// GenerateAudio runs an audio job.
+// GenerateAudio runs an audio job. Requested BVIS keys are validated before
+// sending. On success Result.Visualization holds the published keys.
 func (a *Client) GenerateAudio(ctx context.Context, j audio.Job) (audio.Result, error) {
 	var res audio.Result
+	if j.Visualization != nil {
+		e := j.Validate()
+		if e != nil {
+			err := a.fail(&res, j.ID, j.Meta, e)
+			return res, err
+		}
+	}
+
 	err := a.call(ctx, proto.Audio, j.ID, j.Meta, j, &res)
 
 	return res, err

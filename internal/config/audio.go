@@ -8,6 +8,7 @@ import (
 
 // Audio holds audio job limits and defaults for empty audio.Options fields
 type Audio struct {
+	Visualization Visualization `prefix:"VIS_"`
 
 	// server limits: a job cannot change them
 	Timeout     time.Duration `env:"TIMEOUT"`       // one job, from download to upload
@@ -32,6 +33,7 @@ type Audio struct {
 
 // defaults are values proven in production
 func (a *Audio) defaults() {
+	a.Visualization.defaults()
 	a.Timeout = 5 * time.Minute
 	a.MaxSourceMB = 500
 	a.MinDuration = time.Second
@@ -53,6 +55,8 @@ func (a *Audio) defaults() {
 
 // validate checks that all fields are within their limits
 func (a *Audio) validate(download time.Duration) (errs []error) {
+
+	errs = append(errs, a.Visualization.validate(a.MaxDuration)...)
 
 	// limits
 	if a.Timeout <= 0 {

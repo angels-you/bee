@@ -39,6 +39,8 @@ type Job struct {
 	Key    []byte `json:"key,omitempty"`     // empty (clear HLS) or exactly 16 bytes; base64 in json
 	KeyURI string `json:"key_uri,omitempty"` // required with Key: key address for the player, e.g. skd://1001
 
+	Visualization *VisualizationOutput `json:"visualization,omitempty"`
+
 	Options Options `json:"options,omitempty"`
 }
 
@@ -128,7 +130,12 @@ func (a *Job) validateKeys() *code.Error {
 	}
 
 	// analysis
-	return a.cleanKey("analysis_path", &a.AnalysisPath, taken)
+	e = a.cleanKey("analysis_path", &a.AnalysisPath, taken)
+	if e != nil {
+		return e
+	}
+
+	return a.validateVisualization(taken)
 }
 
 // cleanKey checks that key name is clean and not taken by another; an empty

@@ -189,6 +189,8 @@ A path or a name in `PATH`. The docker image installs all of them.
 
 ### Audio
 
+The optional [BVIS v1 settings](../VISUALIZATION.md#worker-settings) use the `BEE_AUDIO_VIS_` prefix.
+
 Server limits:
 
 | Key | Default | Meaning |

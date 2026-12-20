@@ -155,7 +155,8 @@ func (a *Client) Close() {
 	}
 }
 
-// GenerateAudio sends an audio job.
+// GenerateAudio validates and publishes an audio job, including any BVIS keys.
+// SubscribeAudio receives the published keys in Result.Visualization on success.
 func (a *Client) GenerateAudio(j audio.Job) error {
 	e := j.Validate()
 	if e != nil {

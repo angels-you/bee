@@ -29,6 +29,35 @@ Two ways to work:
 - **HTTP and gRPC: wait for the result.** A call returns the result when the job is done (or failed, or the context ended).
 - **NATS: send and forget.** A call only sends the job and returns once NATS has it. A worker of yours gets the results with `SubscribeAudio`, `SubscribeStream`, `SubscribeVideo` or `SubscribeImages`.
 
+## Audio visualization
+
+All three Go clients accept `audio.Job.Visualization`. Set only the storage keys you need. Each client validates the job and checks for duplicate keys before sending a visualization request. The worker checks rendition folders using its configured bitrates.
+
+```go
+job := audio.Job{
+    ID:           "track-1",
+    Input:        presignedURL,
+    PlaylistPath: "tracks/1/master.m3u8",
+    Visualization: &audio.VisualizationOutput{
+        Manifest: "tracks/1/visual.json",
+        Spectrum: "tracks/1/spectrum.bin",
+        Energy:   "tracks/1/energy.bin",
+        Rhythm:   "tracks/1/rhythm.json",
+    },
+}
+
+// HTTP or gRPC
+res, err := c.GenerateAudio(ctx, job)
+if err != nil {
+    return err
+}
+if res.Visualization != nil {
+    log.Println(res.Visualization.Manifest, res.Visualization.Energy)
+}
+```
+
+For NATS, check `res.Visualization` in `SubscribeAudio` after checking `res.Error`. The result contains the actual storage keys. Read the data from your storage using the [BVIS v1 layout and reader examples](../VISUALIZATION.md). An empty selection, a failed job or a response from a worker without BVIS support leaves the pointer nil. Upgrade the worker before relying on these files.
+
 ## HTTP
 
 ```go
@@ -140,6 +169,9 @@ func main() {
 
 		// a done job
 		log.Println(res.ID, res.Meta, res.Elapsed, len(res.Renditions))
+		if res.Visualization != nil {
+			log.Println(res.Visualization.Manifest)
+		}
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -152,6 +184,10 @@ func main() {
 		Input:  "https://cdn.example.com/upload/track.mp3",
 		PlaylistPath: "tracks/1001/master.m3u8",
 		WavePath: "tracks/1001/wave.json",
+		Visualization: &audio.VisualizationOutput{
+			Manifest: "tracks/1001/visual.json",
+			Energy:   "tracks/1001/energy.bin",
+		},
 	})
 	if err != nil {
 		log.Fatal(err)

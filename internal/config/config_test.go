@@ -333,3 +333,38 @@ func TestToken(t *testing.T) {
 		t.Errorf("jobs stream %s", c.NATS.Names().JobsStream())
 	}
 }
+
+// TestVisualization verifies nested env overrides and BVIS constraints.
+func TestVisualization(t *testing.T) {
+	f := fixture{}
+	f.init(t)
+	f.minimal()
+	f.set("BEE_AUDIO_VIS_FPS", "29", "BEE_AUDIO_VIS_MAX_DB", "-1", "BEE_AUDIO_VIS_MEL_BANDS", "48")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := c.Audio.Visualization
+	if o.FPS != 29 || o.MaxDB != -1 || o.MelBands != 48 || o.FFTSize != 4096 || o.SampleRate != 48000 {
+		t.Fatalf("%+v", o)
+	}
+	invalid := map[string]string{
+		"FPS": "65536", "WAVEFORM_FPS": "0", "SAMPLE_RATE": "30000",
+		"FFT_SIZE": "2047", "FFT_BANDS": "0", "MEL_BANDS": "-1", "SCOPE_SAMPLES": "2147483648",
+		"MIN_FREQ": "0", "MAX_FREQ": "24001", "MIN_DB": "NaN", "MAX_DB": "-80",
+	}
+	for name, val := range invalid {
+		key := "BEE_AUDIO_VIS_" + name
+		old, exists := os.LookupEnv(key)
+		f.set(key, val)
+		_, err = Load()
+		if err == nil || !strings.Contains(err.Error(), "BEE_AUDIO_VIS_") {
+			t.Errorf("%s=%s: %v", key, val, err)
+		}
+		if exists {
+			f.set(key, old)
+		} else {
+			os.Unsetenv(key)
+		}
+	}
+}

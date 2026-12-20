@@ -9,7 +9,7 @@ waveform, metadata and an analysis json.
   `{"kind":"audio","job":{...}}` on the jobs subject. See [transports.md](transports.md).
 - Go types: `github.com/angels-you/bee/pkg/types/audio` (`Job`, `Options`,
   `Result`, `Rendition`, `Warning`, `Info`, `Loudness`, `Quality`,
-  `Silence`, `Fingerprint`).
+  `Silence`, `Fingerprint`, `VisualizationOutput`).
 - Pipeline: `internal/engine/audio.go`.
 - Error codes: [errors.md](errors.md). Env settings: [configuration.md](configuration.md).
 
@@ -21,6 +21,7 @@ waveform, metadata and an analysis json.
 | `meta` | object | no | Your own data. bee never reads it and returns it untouched in the result, on failure too. At most 16 KB of json. |
 | `input` | string | yes | Url of the original (presigned GET or any public https). Logged without its query. Scheme and host are checked at download (https only unless `BEE_ALLOW_INSECURE_SOURCE`, host in `BEE_SOURCE_HOSTS` if set). |
 | `playlist_path` | string | yes | Storage key of the master playlist. Must end in `.m3u8`. |
+| `visualization` | object | no | Explicit keys for [BVIS v1](../VISUALIZATION.md) data, rhythm and manifest. |
 | `wave_path` | string | no | Storage key of the waveform json. Empty: no waveform json and no `result.waveform`. |
 | `info_path` | string | no | Storage key of the track info json. Empty: not published. |
 | `analysis_path` | string | no | Storage key of the analysis json. Empty: not published. |
@@ -31,8 +32,8 @@ waveform, metadata and an analysis json.
 Storage keys are relative keys in the bee storage, not urls or bucket
 names. One leading `/` is trimmed. The rest must already be clean: no `..`,
 no `//`, no spaces, tabs, line breaks, `?`, `#` or `\`. All keys of a job
-must be different. `wave_path`, `info_path` and `analysis_path` must not lie in a
-rendition folder (`<dir of output>/<kbit>/`). A broken key gives
+must be different. Keep all side files, including visualization outputs,
+outside each rendition folder (`<dir of output>/<kbit>/`). A broken key gives
 `INVALID_PATH`.
 
 ## Options
@@ -110,14 +111,16 @@ The only required fields are `id`, `input` and `playlist_path`.
 7. `fingerprint`: if asked. An error here becomes a warning.
 8. `normalize`: if `normalize` is set, compute the gain. It is linear only
    and reduced if the true peak would pass the ceiling.
-9. `encode`: one ffmpeg run produces every rendition. Each rendition must
+9. `encode`: one ffmpeg run produces every rendition and feeds any requested
+   visualization analysis before AAC. Each rendition must
    be cut into exactly the same segments as the first, or the job fails
    with `VERIFY_FAILED`. Output loudness is measured on the first
    rendition.
 10. `waveform`: if `wave_path` is set.
-11. `upload`: in waves, with the master playlist last (see below).
+11. `upload`: in waves, with the master playlist last among HLS files.
 12. `verify`: check that the master, each media playlist, `init.mp4`, the
-    first and last segment, and each requested json are in storage.
+    first and last segment, and the metadata and analysis files are in storage.
+13. `visualization_manifest` publishes the optional BVIS manifest after verification.
 
 `result.metrics` holds the milliseconds of each stage under these names,
 plus `total`.
@@ -182,14 +185,14 @@ itself is not written anywhere. Your key server answers `key_uri` with the
 Uploads run in waves. Inside a wave, `BEE_UPLOAD_CONCURRENCY` objects
 upload at once, and the first error cancels the wave and fails the job.
 
-1. `init.mp4`, segments, and the waveform json.
+1. `init.mp4`, segments, and the waveform json, followed by any requested BVIS data and rhythm files.
 2. The info and analysis json.
 3. The media playlists, which need the IVs from wave 1.
-4. bee checks that its uploaded files are in storage.
-5. The master playlist.
+4. The master playlist.
+5. bee verifies the published set and writes the optional visualization manifest last.
 
 So a master in storage means every file it points to is already there. A
-job that fails before step 5 publishes no master. It can leave other
+job that fails before step 4 publishes no master. It can leave other
 objects behind, and a rerun with the same keys overwrites them.
 
 ## Existing keys
@@ -208,6 +211,7 @@ runs the job again and publishes its result again. See
 | `meta` | object | Job `meta`, exactly as sent. |
 | `elapsed` | int | Milliseconds for the whole job. |
 | `playlist_path` | string | Master playlist key, as saved. |
+| `visualization` | object | Published [BVIS keys](../VISUALIZATION.md), with only the requested fields. Omitted for failed jobs and jobs without visualization. |
 | `wave_path` | string | Waveform json key, as saved. Empty if not made. |
 | `info_path` | string | Track info json key, as saved. Empty if not made. |
 | `analysis_path` | string | Analysis json key, as saved. Empty if not made. |

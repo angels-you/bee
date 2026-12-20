@@ -50,7 +50,7 @@ go get github.com/angels-you/bee
 
 Every client has the same four methods: `GenerateAudio`, `GenerateStream` (HLS), `GenerateVideo` (one MP4) and `GenerateImages`. With HTTP and gRPC a call returns the result when the job is done. With NATS a call only sends the job, and a worker of yours gets the results with `SubscribeAudio`, `SubscribeStream`, `SubscribeVideo` or `SubscribeImages`. Output keys are keys in the bee storage, chosen by you.
 
-**Audio** over HTTP: HLS renditions and a waveform.
+**Audio** over HTTP with HLS renditions, a waveform and [visualization data](VISUALIZATION.md).
 
 ```go
 import "github.com/angels-you/bee/pkg/clients/http"
@@ -62,12 +62,19 @@ res, err := c.GenerateAudio(ctx, audio.Job{
 	Input:  "https://cdn.example.com/upload/track.mp3",
 	PlaylistPath: "tracks/1/master.m3u8",
 	WavePath: "tracks/1/wave.json",
+	Visualization: &audio.VisualizationOutput{
+		Manifest: "tracks/1/visual.json",
+		Energy:   "tracks/1/energy.bin",
+	},
 })
 if err != nil {
 	e := code.As(err) // e.Code, e.Message, e.Retryable
 	return e
 }
 fmt.Println(res.Renditions, res.Loudness)
+if res.Visualization != nil {
+	fmt.Println(res.Visualization.Manifest)
+}
 ```
 
 **Video** over gRPC: HLS stream (`GenerateStream`) or one MP4 (`GenerateVideo`).
@@ -207,6 +214,7 @@ The job and the result are the same JSON on every transport. Health, readiness a
 - [Storage](docs/storage.md): local folder and S3 providers
 - [Transports](docs/transports.md): HTTP, gRPC, NATS in detail
 - [Audio jobs](docs/jobs-audio.md)
+- [Audio visualization data and BVIS v1 readers](VISUALIZATION.md)
 - [Video jobs](docs/jobs-video.md)
 - [Image jobs](docs/jobs-images.md)
 - [Errors](docs/errors.md): codes, retries, HTTP statuses

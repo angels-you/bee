@@ -31,7 +31,7 @@ func main() {
 	}
 	defer c.Close()
 
-	// HLS renditions, a waveform and the metadata; the keys must be new
+	// HLS, waveform JSON, metadata and selected BVIS files.
 	job := audio.Job{
 		ID:           "track-1",
 		Input:        *input,
@@ -39,6 +39,13 @@ func main() {
 		WavePath:     "tracks/1/wave.json",
 		InfoPath:     "tracks/1/meta.json",
 		Options:      audio.Options{Normalize: true},
+		Visualization: &audio.VisualizationOutput{
+			Manifest: "tracks/1/visual.json",
+			Waveform: "tracks/1/waveform.bin",
+			Spectrum: "tracks/1/spectrum.bin",
+			Energy:   "tracks/1/energy.bin",
+			Rhythm:   "tracks/1/rhythm.json",
+		},
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)

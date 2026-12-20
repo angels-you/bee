@@ -6,7 +6,9 @@ package audio
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 )
@@ -129,4 +131,39 @@ func (t Tools) tail(s string, n int) string {
 		s = s[len(s)-n:]
 	}
 	return s
+}
+
+// runPCM drains stdout before waiting. If the consumer fails, stop the
+// producer immediately so it cannot block on a full pipe.
+func (a Tools) runPCM(ctx context.Context, dir string, args []string, consume func(context.Context, io.Reader) error) error {
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	cmd := exec.CommandContext(child, a.FFmpeg, args...)
+	cmd.Dir = dir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	err = cmd.Start()
+	if err != nil {
+		return err
+	}
+
+	readErr := consume(ctx, pipe)
+	if readErr != nil {
+		cancel()
+	}
+	err = cmd.Wait()
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		failure := &CommandError{Bin: a.FFmpeg, Args: args, Stderr: a.tail(stderr.String(), 4096), Err: err}
+		// Keep a local write error even when stopping the producer also fails.
+		return errors.Join(readErr, failure)
+	}
+	return readErr
 }

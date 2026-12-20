@@ -143,3 +143,32 @@ func TestResultJSON(t *testing.T) {
 		t.Errorf("failed result %s", js)
 	}
 }
+
+// TestVisualizationPaths covers old jobs, blank paths and storage collisions.
+func TestVisualizationPaths(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"visualization":null}`, `{"visualization":{}}`, `{"visualization":{"energy":"   ","manifest":"\t"}}`} {
+		j := fixture{}.job()
+		err := json.Unmarshal([]byte(raw), &j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Validate() != nil || j.Visualization != nil {
+			t.Errorf("active visualization for %s", raw)
+		}
+	}
+	for _, key := range []string{"../x", "/tracks/1/master.m3u8", "tracks/1/wave.json", "tracks/1/meta.json", "tracks/1/analysis.json", "/out", "out/sub"} {
+		j := fixture{}.job()
+		j.Visualization = &VisualizationOutput{Energy: key, Manifest: "out"}
+		e := j.Validate()
+		if e == nil || e.Code != code.InvalidPath {
+			t.Errorf("accepted %q", key)
+		}
+	}
+	j := fixture{}.job()
+	original := &VisualizationOutput{Energy: " /track/energy.bin "}
+	j.Visualization = original
+	e := j.Validate()
+	if e != nil || j.Visualization.Energy != "track/energy.bin" || original.Energy != " /track/energy.bin " {
+		t.Fatal(e, j.Visualization, original)
+	}
+}

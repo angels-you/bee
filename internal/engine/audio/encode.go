@@ -3,6 +3,7 @@ package audio
 import (
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 // rendition has the same gain, sample rate, channels and segment length;
 // only the bitrate differs.
 type EncodeOptions struct {
+	PCM            func(context.Context, io.Reader) error // optional consumer of post-gain stereo f32le
+	PCMRate        int
 	GainDB         float64 // linear gain applied before encoding
 	Bitrates       []int   // kbit/s, one rendition each, at least one
 	SampleRate     int     // Hz
@@ -50,9 +53,22 @@ func (t Tools) EncodeHLS(ctx context.Context, in, dir string, o EncodeOptions) e
 
 	// filter graph: gain, format, one split output per bitrate;
 	// "<n>c" is the default layout of n channels, as -ac n picks it
-	graph := fmt.Sprintf("[0:a:0]volume=%.2fdB,aformat=sample_rates=%d:channel_layouts=%dc,asplit=%d", o.GainDB, o.SampleRate, o.Channels, len(o.Bitrates))
+	outputs := len(o.Bitrates)
+	if o.PCM != nil {
+		outputs++
+	}
+	graph := fmt.Sprintf("[0:a:0]volume=%.2fdB,aformat=sample_rates=%d:channel_layouts=%dc,asplit=%d", o.GainDB, o.SampleRate, o.Channels, outputs)
 	for i := range o.Bitrates {
 		graph += fmt.Sprintf("[a%d]", i)
+	}
+
+	if o.PCM != nil {
+		graph += "[vis]"
+		if o.Channels == 1 {
+			graph += ";[vis]pan=stereo|c0=c0|c1=c0[stereo]"
+		} else {
+			graph += ";[vis]aformat=channel_layouts=stereo[stereo]"
+		}
 	}
 
 	args := []string{
@@ -83,6 +99,11 @@ func (t Tools) EncodeHLS(ctx context.Context, in, dir string, o EncodeOptions) e
 			"-hls_list_size", "0",
 			filepath.Join(folder, t.PlaylistName()),
 		)
+	}
+
+	if o.PCM != nil {
+		args = append(args, "-map", "[stereo]", "-ar", strconv.Itoa(o.PCMRate), "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1")
+		return t.runPCM(ctx, dir, args, o.PCM)
 	}
 
 	// run

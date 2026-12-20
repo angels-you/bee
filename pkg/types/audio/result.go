@@ -3,9 +3,8 @@ package audio
 import "github.com/angels-you/bee/pkg/types/code"
 
 // Result is the result of one track: what bee measured and where it wrote
-// it (PlaylistPath, WavePath, InfoPath, AnalysisPath: the keys of the job, as
-// saved). A failed job has Error: none of its results count, whatever is
-// already in storage
+// it. Output paths are the storage keys as saved. On failure Error is set
+// and none of the outputs count, whatever is already in storage.
 type Result struct {
 	ID      any            `json:"id"`             // the job id as sent
 	Meta    map[string]any `json:"meta,omitempty"` // the job meta as sent
@@ -15,6 +14,10 @@ type Result struct {
 	WavePath     string `json:"wave_path,omitempty"`     // waveform json key, as saved; empty — not made
 	InfoPath     string `json:"info_path,omitempty"`     // track metadata json key, as saved; empty — not made
 	AnalysisPath string `json:"analysis_path,omitempty"` // analysis json key, as saved; empty — not made
+
+	// Visualization gives the published BVIS keys on success. The file contents
+	// stay in storage. Empty for jobs without visualization outputs.
+	Visualization *VisualizationOutput `json:"visualization,omitempty"`
 
 	SHA256     string `json:"sha256,omitempty"`      // of the original
 	SourceSize int64  `json:"source_size,omitempty"` // bytes of the original

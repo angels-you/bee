@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/angels-you/bee/pkg/proto"
 	"math"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/angels-you/bee/internal/encrypt"
 	audiotool "github.com/angels-you/bee/internal/engine/audio"
+	"github.com/angels-you/bee/internal/engine/audio/visualization"
 	"github.com/angels-you/bee/pkg/types/audio"
 	"github.com/angels-you/bee/pkg/types/code"
 )
@@ -27,6 +29,7 @@ type audioRun struct {
 	res audio.Result
 	hls *encrypt.HLS // segment encryption; nil without a key
 
+	visual     *visualization.Analyzer
 	source     string // downloaded source
 	meta       audio.Info
 	analysis   audiotool.Analysis
@@ -141,11 +144,17 @@ func (a *Engine) checkAudio(j *audio.Job) *code.Error {
 
 	// each variant folder next to master belongs to HLS
 	others := map[string]string{"wave_path": j.WavePath, "info_path": j.InfoPath, "analysis_path": j.AnalysisPath}
+	for name, key := range j.Visualization.Paths {
+		if *key != "" {
+			others["visualization."+name] = *key
+		}
+	}
 	for _, kbit := range o.Renditions {
 		folder := path.Join(path.Dir(j.PlaylistPath), strconv.Itoa(kbit)) + "/"
 
 		for name, key := range others {
-			if strings.HasPrefix(key, folder) {
+			visualFolder := strings.HasPrefix(name, "visualization.") && key == strings.TrimSuffix(folder, "/")
+			if strings.HasPrefix(key, folder) || visualFolder {
 				return code.New(code.InvalidPath, name+" lies in the folder of the "+strconv.Itoa(kbit)+" kbit/s rendition", nil)
 			}
 		}
@@ -196,7 +205,15 @@ func (a *audioRun) pipeline(ctx context.Context) *code.Error {
 		return e
 	}
 
-	return a.stage(ctx, "verify", a.verify)
+	e = a.stage(ctx, "verify", a.verify)
+	if e != nil {
+		return e
+	}
+
+	if a.visual != nil && a.visual.Paths.Manifest != "" {
+		return a.stage(ctx, "visualization_manifest", a.manifest)
+	}
+	return nil
 }
 
 // stage runs one stage; its time goes to Result.Metrics under name
@@ -432,14 +449,32 @@ func (a *audioRun) encode(ctx context.Context) *code.Error {
 	dir := filepath.Join(a.dir, "hls")
 
 	// encoding
-	err := tools.EncodeHLS(ctx, a.source, dir, audiotool.EncodeOptions{
+	enc := audiotool.EncodeOptions{
 		GainDB:         a.gain,
 		Bitrates:       o.Renditions,
 		SampleRate:     o.SampleRate,
 		Channels:       o.Channels,
 		SegmentSeconds: o.Segment,
-	})
+	}
+	if a.job.Visualization != nil {
+		a.visual = &visualization.Analyzer{
+			Options:    a.engine.cfg.Audio.Visualization,
+			Paths:      *a.job.Visualization,
+			Dir:        a.dir,
+			DurationMS: a.meta.DurationMs,
+		}
+		if a.visual.NeedsPCM() {
+			enc.PCM = a.visual.Analyze
+			enc.PCMRate = a.visual.Options.SampleRate
+		}
+	}
+
+	err := tools.EncodeHLS(ctx, a.source, dir, enc)
 	if err != nil {
+		var local *os.PathError
+		if enc.PCM != nil && errors.As(err, &local) {
+			return a.failed(ctx, code.InternalTemporaryError, "local audio processing failed", err)
+		}
 		return a.failed(ctx, code.EncodeFailed, "encoding failed", err)
 	}
 
@@ -561,6 +596,19 @@ func (a *audioRun) upload(ctx context.Context) *code.Error {
 		return e
 	}
 
+	if a.visual != nil {
+		for name, file := range a.visual.Files {
+			u := upload{key: file.Path, file: file.Local, mime: "application/octet-stream"}
+			if name == "rhythm" {
+				u.mime = "application/json"
+			}
+			e = a.putVisual(ctx, name, u)
+			if e != nil {
+				return e
+			}
+		}
+	}
+
 	// media playlists and result variants
 	lists, variants, e := a.playlists()
 	if e != nil {
@@ -591,6 +639,33 @@ func (a *audioRun) upload(ctx context.Context) *code.Error {
 		return e
 	}
 
+	a.res.Size = a.uploaded
+	return nil
+}
+
+// putVisual preserves storage error codes and identifies the requested field.
+func (a *audioRun) putVisual(ctx context.Context, name string, u upload) *code.Error {
+	e := a.putAll(ctx, []upload{u})
+	if e == nil {
+		e = a.stored(ctx, []string{u.key})
+	}
+	if e != nil {
+		return code.New(e.Code, "visualization."+name+": "+e.Message, e.Err)
+	}
+	return nil
+}
+
+// manifest publishes the index after all data and HLS objects were verified.
+func (a *audioRun) manifest(ctx context.Context) *code.Error {
+	data, err := a.visual.Manifest()
+	if err != nil {
+		return a.failed(ctx, code.InternalTemporaryError, "visualization.manifest", err)
+	}
+
+	e := a.putVisual(ctx, "manifest", upload{key: a.visual.Paths.Manifest, data: data, mime: "application/json"})
+	if e != nil {
+		return e
+	}
 	a.res.Size = a.uploaded
 	return nil
 }
@@ -726,6 +801,7 @@ func (a *audioRun) done() (audio.Result, error) {
 	a.res.WavePath = a.job.WavePath
 	a.res.InfoPath = a.job.InfoPath
 	a.res.AnalysisPath = a.job.AnalysisPath
+	a.res.Visualization = a.job.Visualization
 
 	a.work.done("renditions", len(a.res.Renditions))
 

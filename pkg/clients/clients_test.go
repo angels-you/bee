@@ -94,6 +94,34 @@ func (a *fixture) stored(key string) {
 	}
 }
 
+// visualization requests every BVIS field using the same keys on all transports.
+func (a *fixture) visualization() *audio.VisualizationOutput {
+	return &audio.VisualizationOutput{
+		Manifest:    "vis/visual.json",
+		Waveform:    "vis/waveform.bin",
+		Spectrum:    "vis/spectrum.bin",
+		MelSpectrum: "vis/mel.bin",
+		Energy:      "vis/energy.bin",
+		Scope:       "vis/scope.bin",
+		Stereo:      "vis/stereo.bin",
+		Chroma:      "vis/chroma.bin",
+		Rhythm:      "vis/rhythm.json",
+		Spectral:    "vis/spectral.bin",
+	}
+}
+
+// checkVisualization compares the returned keys with the stored files.
+func (a *fixture) checkVisualization(res audio.Result) {
+	a.t.Helper()
+	want := a.visualization()
+	if res.Visualization == nil || *res.Visualization != *want {
+		a.t.Fatalf("visualization keys: got %+v, want %+v", res.Visualization, want)
+	}
+	for _, key := range res.Visualization.Paths {
+		a.stored(*key)
+	}
+}
+
 // run sends a job of every kind and a bad one through c.
 func (a *fixture) run(c client) {
 	t := a.t
@@ -101,7 +129,10 @@ func (a *fixture) run(c client) {
 	defer cancel()
 
 	// audio
-	ar, err := c.GenerateAudio(ctx, a.bench.Audio("a1", "e2e/audio"))
+	job := a.bench.Audio("a1", "e2e/audio")
+	job.Visualization = a.visualization()
+	job.Visualization.Manifest = "/vis/visual.json"
+	ar, err := c.GenerateAudio(ctx, job)
 	switch {
 	case err != nil:
 		t.Fatalf("audio: %v", err)
@@ -112,6 +143,17 @@ func (a *fixture) run(c client) {
 	}
 	a.stored("e2e/audio/master.m3u8")
 	a.stored("e2e/audio/wave.json")
+	a.checkVisualization(ar)
+	if job.Visualization.Manifest != "/vis/visual.json" {
+		t.Fatal("client mutated caller's keys")
+	}
+
+	// A conflicting path fails with the original ID and no published keys.
+	job.Visualization.Energy = job.WavePath
+	rejected, err := c.GenerateAudio(ctx, job)
+	if err == nil || code.As(err).Code != code.InvalidPath || rejected.Error == nil || rejected.ID != job.ID || rejected.Visualization != nil {
+		t.Fatalf("visualization conflict: %+v %v", rejected, err)
+	}
 
 	// stream
 	sr, err := c.GenerateStream(ctx, a.bench.Stream("s1", "e2e/stream"))
@@ -163,7 +205,7 @@ func (a *fixture) run(c client) {
 
 	// a rerun of a done job: it runs again over the same keys
 	ar, err = c.GenerateAudio(ctx, a.bench.Audio("a1", "e2e/audio"))
-	if err != nil || len(ar.Renditions) != 2 {
+	if err != nil || len(ar.Renditions) != 2 || ar.Visualization != nil {
 		t.Errorf("rerun: %+v %v", ar, err)
 	}
 
@@ -369,6 +411,8 @@ func (a *fixture) send(c *beenats.Client) {
 	audioJob := a.bench.Audio("x", "nats/audio")
 	audioJob.ID = int64(9007199254740993)
 	audioJob.Meta = meta
+	audioJob.Visualization = a.visualization()
+	audioJob.Visualization.Manifest = "/vis/visual.json"
 	err := c.GenerateAudio(audioJob)
 	if err != nil {
 		t.Fatalf("audio: %v", err)
@@ -405,6 +449,13 @@ func (a *fixture) send(c *beenats.Client) {
 		t.Fatalf("bad images: %v", err)
 	}
 
+	// Conflicting visualization keys fail before JetStream publication.
+	audioJob.Visualization.Scope = audioJob.Visualization.Energy
+	err = c.GenerateAudio(audioJob)
+	if err == nil || code.As(err).Code != code.InvalidPath {
+		t.Fatalf("visualization conflict: %v", err)
+	}
+
 	// jobs that are not valid are never sent
 	for _, id := range []any{nil, "", true, map[string]any{}, 1.5} {
 		j := a.bench.Audio("x", "nats/none")
@@ -432,6 +483,7 @@ func (a *fixture) check(got map[string]any) {
 		t.Errorf("audio meta changed: %s", data)
 	}
 	a.stored("nats/audio/master.m3u8")
+	a.checkVisualization(ar)
 
 	// stream with the string id
 	sr, _ := got["abc"].(video.Result)

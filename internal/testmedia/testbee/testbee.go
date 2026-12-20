@@ -46,6 +46,7 @@ type Store struct {
 	mu        sync.Mutex
 	objects   map[string]Object
 	puts      int
+	LastPut   string // last successful write, read after all uploads finish
 	Fail      map[string]error
 	ExistsErr error
 }
@@ -77,6 +78,7 @@ func (a *Store) Put(ctx context.Context, key string, body io.Reader, size int64,
 	if a.objects == nil {
 		a.objects = map[string]Object{}
 	}
+	a.LastPut = key
 	a.objects[key] = Object{Data: data, ContentType: contentType}
 	return nil
 }
